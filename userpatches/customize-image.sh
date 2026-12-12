@@ -52,10 +52,10 @@ cd "${KHOME}"
 
 as_user mkdir -p "${PDATA}"/{config,logs,gcodes,comms,systemd}
 
-# --- Klipper (Melt3d fork) ---------------------------------------------------
+# --- Klipper (Melt-3D fork) -------------------------------------------------
 # Mainsail shows an "unofficial remote" warning for this repo. Updates still
-# pull from origin/dev.
-as_user git clone https://github.com/Melt-3D/klipper.git "${KHOME}/klipper"
+# pull from the default branch (master).
+as_user git clone https://github.com/Melt-3D/Klipper.git "${KHOME}/klipper"
 as_user virtualenv -p python3 "${KHOME}/klippy-env"
 as_user "${KHOME}/klippy-env/bin/pip" install -r "${KHOME}/klipper/scripts/klippy-requirements.txt"
 # Build the C helper now, so the first boot does not compile it.
@@ -80,7 +80,7 @@ WantedBy=multi-user.target
 EOF
 
 # --- Moonraker ---------------------------------------------------------------
-as_user git clone https://github.com/Arksine/moonraker.git "${KHOME}/moonraker"
+as_user git clone https://github.com/Melt-3D/Moonraker.git "${KHOME}/moonraker"
 as_user virtualenv -p python3 "${KHOME}/moonraker-env"
 as_user "${KHOME}/moonraker-env/bin/pip" install -r "${KHOME}/moonraker/scripts/moonraker-requirements.txt"
 
@@ -146,11 +146,11 @@ sed -i -e "s|@KUSER@|${KUSER}|" \
 # --- Mainsail + mainsail-config ----------------------------------------------
 as_user mkdir -p "${KHOME}/mainsail"
 as_user curl -fsSL -o "${KHOME}/mainsail.zip" \
-	https://github.com/mainsail-crew/mainsail/releases/latest/download/mainsail.zip
+	https://github.com/Melt-3D/Mainsail/releases/latest/download/mainsail.zip
 as_user unzip -q "${KHOME}/mainsail.zip" -d "${KHOME}/mainsail"
 rm -f "${KHOME}/mainsail.zip"
 
-as_user git clone https://github.com/mainsail-crew/mainsail-config.git "${KHOME}/mainsail-config"
+as_user git clone https://github.com/Melt-3D/Mainsail-config.git "${KHOME}/mainsail-config"
 as_user ln -sf "${KHOME}/mainsail-config/mainsail.cfg" "${PDATA}/config/mainsail.cfg"
 
 cat > /etc/nginx/conf.d/upstreams.conf << 'EOF'
@@ -219,7 +219,7 @@ ln -sf /etc/nginx/sites-available/mainsail /etc/nginx/sites-enabled/mainsail
 
 # --- Crowsnest (upstream installer, unattended mode) -------------------------
 # Adds the Mainsail apt repo and installs ustreamer from it.
-as_user git clone https://github.com/mainsail-crew/crowsnest.git "${KHOME}/crowsnest"
+as_user git clone https://github.com/Melt-3D/Crowsnest.git "${KHOME}/crowsnest"
 (
 	cd "${KHOME}/crowsnest"
 	CROWSNEST_UNATTENDED=1 CROWSNEST_ADD_CROWSNEST_MOONRAKER=0 BASE_USER="${KUSER}" \
@@ -227,7 +227,7 @@ as_user git clone https://github.com/mainsail-crew/crowsnest.git "${KHOME}/crows
 )
 
 # --- KlipperScreen -----------------------------------------------------------
-as_user git clone https://github.com/KlipperScreen/KlipperScreen.git "${KHOME}/KlipperScreen"
+as_user git clone https://github.com/Melt-3D/KlipperScreen.git "${KHOME}/KlipperScreen"
 as_user python3 -m venv "${KHOME}/.KlipperScreen-env"
 # PyGObject and pycairo compile from source here; slow under qemu.
 as_user "${KHOME}/.KlipperScreen-env/bin/pip" install --disable-pip-version-check \
@@ -303,7 +303,7 @@ polkit.addRule(function(action, subject) {
 EOF
 
 # --- moonraker-obico ---------------------------------------------------------
-as_user git clone https://github.com/TheSpaghettiDetective/moonraker-obico.git "${KHOME}/moonraker-obico"
+as_user git clone https://github.com/Melt-3D/Moonraker-obico.git "${KHOME}/moonraker-obico"
 as_user virtualenv -p /usr/bin/python3 --system-site-packages "${KHOME}/moonraker-obico-env"
 as_user "${KHOME}/moonraker-obico-env/bin/pip" install -q -r "${KHOME}/moonraker-obico/requirements.txt"
 
@@ -330,7 +330,7 @@ write_as_user "${PDATA}/config/moonraker-obico-update.cfg" << EOF
 [update_manager moonraker-obico]
 type: git_repo
 path: ${KHOME}/moonraker-obico
-origin: https://github.com/TheSpaghettiDetective/moonraker-obico.git
+origin: https://github.com/Melt-3D/Moonraker-obico.git
 env: ${KHOME}/moonraker-obico-env/bin/python
 requirements: requirements.txt
 install_script: install.sh
@@ -397,23 +397,31 @@ snapshot_url: /webcam/?action=snapshot
 refresh_interval: 168
 enable_auto_refresh: True
 
+# Klipper and Moonraker come from Melt-3D forks. Do not report the expected
+# "unofficial remote/branch" anomalies. Warnings (dirty repo, ...) still show.
+[update_manager klipper]
+report_anomalies: False
+
+[update_manager moonraker]
+report_anomalies: False
+
 [update_manager mainsail]
 type: web
 channel: stable
-repo: mainsail-crew/mainsail
+repo: Melt-3D/Mainsail
 path: ~/mainsail
 
 [update_manager mainsail-config]
 type: git_repo
 primary_branch: master
 path: ~/mainsail-config
-origin: https://github.com/mainsail-crew/mainsail-config.git
+origin: https://github.com/Melt-3D/Mainsail-config.git
 managed_services: klipper
 
 [update_manager crowsnest]
 type: git_repo
 path: ~/crowsnest
-origin: https://github.com/mainsail-crew/crowsnest.git
+origin: https://github.com/Melt-3D/Crowsnest.git
 primary_branch: v5
 managed_services: crowsnest
 system_dependencies: system-dependencies.json
@@ -423,7 +431,7 @@ requirements: requirements.txt
 [update_manager KlipperScreen]
 type: git_repo
 path: ~/KlipperScreen
-origin: https://github.com/KlipperScreen/KlipperScreen.git
+origin: https://github.com/Melt-3D/KlipperScreen.git
 virtualenv: ~/.KlipperScreen-env
 requirements: scripts/KlipperScreen-requirements.txt
 system_dependencies: scripts/system-dependencies.json
