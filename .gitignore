@@ -16,7 +16,10 @@ ubuntu-*-cloudimg-console.log
 /output/
 /cache/
 /*userpatches*/
-/userpatches
+### Meltbian: track userpatches, except files the build generates
+!/userpatches/
+/userpatches/config-example.conf
+/userpatches/customize-image.sh.example
 
 ### General annoyances ###
 .DS_Store
