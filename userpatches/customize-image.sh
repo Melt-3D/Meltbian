@@ -303,7 +303,7 @@ polkit.addRule(function(action, subject) {
 EOF
 
 # --- moonraker-obico ---------------------------------------------------------
-as_user git clone https://github.com/Melt-3D/Moonraker-obico.git "${KHOME}/moonraker-obico"
+as_user git clone https://github.com/Melt-3D/CloudConnect.git "${KHOME}/moonraker-obico"
 as_user virtualenv -p /usr/bin/python3 --system-site-packages "${KHOME}/moonraker-obico-env"
 as_user "${KHOME}/moonraker-obico-env/bin/pip" install -q -r "${KHOME}/moonraker-obico/requirements.txt"
 
@@ -330,7 +330,7 @@ write_as_user "${PDATA}/config/moonraker-obico-update.cfg" << EOF
 [update_manager moonraker-obico]
 type: git_repo
 path: ${KHOME}/moonraker-obico
-origin: https://github.com/Melt-3D/Moonraker-obico.git
+origin: https://github.com/Melt-3D/CloudConnect.git
 env: ${KHOME}/moonraker-obico-env/bin/python
 requirements: requirements.txt
 install_script: install.sh
