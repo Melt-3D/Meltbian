@@ -302,6 +302,67 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 
+# Password panel: root helper that sets the password of the printer user.
+# A set password can only be changed with the current password.
+cat > /usr/local/sbin/user-set-password << 'EOF'
+#!/bin/bash
+# Set the password of the printer user (KlipperScreen password panel).
+#   user-set-password --status   print "set" or "unset"
+#   user-set-password            stdin line 1: current password (empty if unset)
+#                                stdin line 2: new password
+set -euo pipefail
+
+USER_NAME=@KUSER@
+MIN_LEN=8
+
+hash="$(getent shadow "${USER_NAME}" | cut -d: -f2)"
+# Empty, locked ("!...") or disabled ("*") hash: no usable password yet.
+has_password() { [[ -n "${hash}" && "${hash}" != '!'* && "${hash}" != '*'* ]]; }
+
+if [[ "${1:-}" == "--status" ]]; then
+	if has_password; then echo set; else echo unset; fi
+	exit 0
+fi
+if [[ $# -ne 0 ]]; then
+	echo "Usage: user-set-password [--status]" >&2
+	exit 2
+fi
+
+IFS= read -r current || true
+IFS= read -r new || true
+
+if has_password; then
+	# Check the current password against the shadow hash. Password and hash
+	# go through stdin and the environment, never the command line.
+	if ! printf '%s\n' "${current}" | HASH="${hash}" perl -e \
+		'my $pw = <STDIN>; chomp $pw; my $c = crypt($pw, $ENV{HASH}); exit(defined $c && $c eq $ENV{HASH} ? 0 : 1)'; then
+		sleep 3 # slow down guessing
+		echo "The current password is wrong." >&2
+		exit 1
+	fi
+fi
+
+if (( ${#new} < MIN_LEN )); then
+	echo "The new password must have at least ${MIN_LEN} characters." >&2
+	exit 1
+fi
+
+printf '%s:%s\n' "${USER_NAME}" "${new}" | chpasswd
+echo "Password changed."
+EOF
+sed -i "s|@KUSER@|${KUSER}|" /usr/local/sbin/user-set-password
+chmod 755 /usr/local/sbin/user-set-password
+
+# sudo for the printer user: only the commands the KlipperScreen panels need.
+cat > /etc/sudoers.d/klipperscreen << EOF
+# Password panel
+${KUSER} ALL=(root) NOPASSWD: /usr/local/sbin/user-set-password "", /usr/local/sbin/user-set-password --status
+# Cloud Link panel and CloudConnect link.sh restart the Obico client
+${KUSER} ALL=(root) NOPASSWD: /usr/bin/systemctl stop moonraker-obico, /usr/bin/systemctl restart moonraker-obico
+EOF
+chmod 440 /etc/sudoers.d/klipperscreen
+visudo -cf /etc/sudoers.d/klipperscreen
+
 # --- moonraker-obico ---------------------------------------------------------
 as_user git clone https://github.com/Melt-3D/CloudConnect.git "${KHOME}/moonraker-obico"
 as_user virtualenv -p /usr/bin/python3 --system-site-packages "${KHOME}/moonraker-obico-env"
