@@ -1,6 +1,73 @@
 --- a/klippy/extras/melt.py
 +++ b/klippy/extras/melt.py
-@@ -456,16 +456,18 @@
+@@ -453,43 +453,84 @@
+         return {w[0]: float(w[1:]) for w in line.split(";")[0].split()[1:]}
+
++    def _first_tilt_bead(self, lines):
++        # Read only the absolute XYZ format emitted by the assembler.
++        lift = tilt = height = None
++        e = 0.
++        relative_e = False
++        xy = {}
++        first_layer = False
++        for raw in lines:
++            line = raw.strip()
++            if tilt and line.startswith(";MELT_LAYER:"):
++                if first_layer:
++                    raise ValueError("No bead on the first layer")
++                first_layer = True
++            if tilt and line.startswith(";MELT_HEIGHT:"):
++                height = float(line.split(":", 1)[1])
++                if not math.isfinite(height) or height <= 0.:
++                    raise ValueError("G16 needs a positive first MELT_HEIGHT")
++            words = line.partition(";")[0].upper().split()
++            if not words:
++                continue
++            cmd = words[0]
++            if cmd in ("M82", "M83"):
++                relative_e = cmd == "M83"
++                continue
++            if cmd in ("G90", "G21", "G4") or (not tilt and cmd in ("G16", "G28")):
++                continue
++            if cmd not in ("G0", "G1", "G00", "G01", "G92"):
++                if cmd.startswith(("G", "M82", "M83")) or cmd in (
++                        "SET_GCODE_OFFSET", "RESTORE_GCODE_STATE", "SET_KINEMATIC_POSITION"):
++                    raise ValueError("Unsupported positioning before first bead: " + cmd)
++                continue
++            move = self._gcode_words(" ".join(words))
++            if len(move) != len(words) - 1 or not all(map(math.isfinite, move.values())):
++                raise ValueError("Invalid G16 coordinates")
++            if cmd == "G92":
++                if set(move) != {"E"}:
++                    raise ValueError("Unsupported G16 coordinate reset")
++                e = move["E"]
++                continue
++            previous = e
++            if "E" in move:
++                e = e + move["E"] if relative_e else move["E"]
++            if "V" in move or "W" in move:
++                if tilt or not {"V", "W", "Z"} <= move.keys():
++                    raise ValueError("Expected one complete tilt before the first bead")
++                tilt = move
++                continue
++            if not tilt:
++                xy.update((k, move[k]) for k in "XY" if k in move)
++                lift = move.get("Z", lift)
++                continue
++            moved = any(k in move and move[k] != xy.get(k) for k in "XY")
++            xy.update((k, move[k]) for k in "XY" if k in move)
++            if not moved or e <= previous:
++                continue
++            if not {"X", "Y", "Z"} <= move.keys():
++                raise ValueError("G16 needs full XYZ on the first bead")
++            if height is None:
++                raise ValueError("G16 needs a positive first MELT_HEIGHT")
++            if lift is None:
++                raise ValueError("No Z lift found before the first bed tilt")
++            return lift, tilt, (move["X"], move["Y"]), move["Z"], height
++        raise ValueError("No first bead after the bed tilt")
++
+     cmd_G16_help = "Tilt the bed like the print will, probe the first \
                      print point and store the Z correction for the tilt"
      def cmd_G16(self, gcmd):
 -        print_stats = self.printer.lookup_object('print_stats')
@@ -9,7 +76,7 @@
 +        filename = sd.file_path() if sd else None
          toolhead = self.printer.lookup_object("toolhead")
          gcode = self.printer.lookup_object('gcode')
-         exp_z_pos = 0.0
+-        exp_z_pos = 0.0
 -        if filename == "":
 +        if not filename:
              raise gcmd.error("No file printing currently")
@@ -18,17 +85,34 @@
 -        filelines = []
 -        with open("/home/biqu/printer_data/gcodes/" + filename, "r") as file:
 -            filelines = file.read().split("\n")
+-        # First bed tilt, the lift before it and the first print move after
+-        first_xy = None
+-        first_tilt_done = False
+-        tilt = None
+-        lift_z = None
+-        layer_height = 0.0
+-        for line in filelines:
+-            if not first_tilt_done and line.startswith("G1 ") and " V" in line and " W" in line:
+-                first_tilt_done = True
+-                tilt = self._gcode_words(line)
+-            elif not first_tilt_done and line.startswith("G1 ") and " Z" in line:
+-                # Last Z before the tilt: the lift for a safe bed tilt
+-                lift_z = self._gcode_words(line).get("Z", lift_z)
+-            elif first_tilt_done and line.startswith(";MELT_HEIGHT:"):
+-                layer_height = float(line.split(":")[1])
+-            elif first_tilt_done and line.startswith("G1 ") and " X" in line and " Y" in line and " Z" in line:
+-                splitline = line.split()
+-                first_xy = [float(splitline[1][1:]), float(splitline[2][1:])]
+-                exp_z_pos  = float(splitline[3][1:])
+-                break
+-        if first_xy is None:
+-            raise gcmd.error("No print move found after the first bed tilt")
+-        if lift_z is None:
+-            raise gcmd.error("No Z lift found before the first bed tilt")
 +        try:
 +            with open(filename, "r") as file:
-+                filelines = file.read().splitlines()
-+        except (OSError, UnicodeError) as err:
-+            raise gcmd.error("G16 cannot read the selected file: %s" % err)
-         # First bed tilt, the lift before it and the first print move after
-         first_xy = None
-@@ -490,4 +492,6 @@
-         if first_xy is None:
-             raise gcmd.error("No print move found after the first bed tilt")
-+        if not math.isfinite(layer_height) or layer_height <= 0.:
-+            raise gcmd.error("G16 needs a positive first MELT_HEIGHT")
-         if lift_z is None:
-             raise gcmd.error("No Z lift found before the first bed tilt")
++                lift_z, tilt, first_xy, exp_z_pos, layer_height = self._first_tilt_bead(file)
++        except (OSError, ValueError) as err:
++            raise gcmd.error("G16 cannot use the selected file: %s" % err)
+         if self.z_offset:
+             gcode.run_script_from_command("SET_GCODE_OFFSET Z=0")
