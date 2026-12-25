@@ -53,9 +53,13 @@ cd "${KHOME}"
 as_user mkdir -p "${PDATA}"/{config,logs,gcodes,comms,systemd}
 
 # --- Klipper (Melt-3D fork) -------------------------------------------------
-# Mainsail shows an "unofficial remote" warning for this repo. Updates still
-# pull from the default branch (master).
-as_user git clone https://github.com/Melt-3D/Klipper.git "${KHOME}/klipper"
+# The Melta slicer emits V/W offsets and G16. Keep the tested revision
+# on a tracking branch so Moonraker can still identify the upstream.
+KLIPPER_REV=2a2e3c3de14893355757e8cd718ddcb6705a113c
+as_user git clone --branch dev https://github.com/Melt-3D/Klipper.git "${KHOME}/klipper"
+as_user git -C "${KHOME}/klipper" checkout -B dev "${KLIPPER_REV}"
+as_user git -C "${KHOME}/klipper" branch --set-upstream-to=origin/dev dev
+test -f "${KHOME}/klipper/klippy/extras/melt.py"
 as_user virtualenv -p python3 "${KHOME}/klippy-env"
 as_user "${KHOME}/klippy-env/bin/pip" install -r "${KHOME}/klipper/scripts/klippy-requirements.txt"
 # Build the C helper now, so the first boot does not compile it.

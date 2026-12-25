@@ -1,0 +1,20 @@
+#!/bin/bash
+# Run with Klippy's Python environment active and a clean clone of
+# Melt-3D/Klipper at the image revision. The MCU is the host simulator.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+rev=$(sed -n 's/^KLIPPER_REV=//p' "$here/../customize-image.sh")
+cd "${1:?pass a scratch Klipper checkout}"
+test "$(git rev-parse HEAD)" = "$rev"
+test -z "$(git status --porcelain --untracked-files=no)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp test/configs/hostsimulator.config "$work/config"
+make KCONFIG_CONFIG="$work/config" OUT="$work/out/" olddefconfig
+make KCONFIG_CONFIG="$work/config" OUT="$work/out/" -j2
+# Batch input and file output only. Klippy can accept an unknown axis
+# silently, so verify the two reported offsets as well as the exit code.
+python klippy/klippy.py "$here/tilt.cfg" -i "$here/tilt.gcode" \
+    -o "$work/mcu" -d "$work/out/klipper.dict" 2>&1 | tee "$work/log"
+grep -Fq 'V offset: 1.0000, W offset: 2.0000 (independent)' "$work/log"
+grep -Fq 'V offset: 0.0000, W offset: 0.0000' "$work/log"
