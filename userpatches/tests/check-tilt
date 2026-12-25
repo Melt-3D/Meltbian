@@ -68,6 +68,16 @@ expect_bead 110.000,90.000 0.0000
 sed '/^G1 F1800/i G92 E4\nG1 X101 Y101 Z2 E4\nM83' "$here/first-tilt.gcode" > "$part"
 expect_bead 110.000,90.000 0.0000
 
+# An XY unretract repays filament, even across G92 E.
+sed '/^G1 F1800/i G1 E-1\nG1 X105 Y95 Z3 E0' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 F1800/i M83\nG1 E-1\nG92 E0\nG1 X105 Y95 Z3 E1' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 Z33/i G91\nG1 Z5\nG90' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 Z29/i G91\nG1 Z5\nG90' "$here/first-tilt.gcode" > "$part"
+expect_refusal 'No Z lift'
+
 sed '/^;MELT_HEIGHT:/d' "$here/first-tilt.gcode" > "$part"
 expect_refusal 'G16 needs a positive first MELT_HEIGHT'
 for height in 0 NaN -1; do
@@ -79,6 +89,7 @@ expect_refusal 'No first bead'
 sed '/^G1 F1800/i G91' "$here/first-tilt.gcode" > "$part"
 expect_refusal 'Unsupported positioning'
 
+# Simulator inputs only. The shifted test model does not establish bed contact.
 # Optional files from Slicer's real_cone tests at one degree.
 if [[ -n ${MELT_G16_FIXTURES:-} ]]; then
     cp "$MELT_G16_FIXTURES/cura.gcode" "$part"

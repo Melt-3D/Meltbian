@@ -1,13 +1,14 @@
 --- a/klippy/extras/melt.py
 +++ b/klippy/extras/melt.py
-@@ -453,43 +453,84 @@
+@@ -453,43 +453,101 @@
          return {w[0]: float(w[1:]) for w in line.split(";")[0].split()[1:]}
 
 +    def _first_tilt_bead(self, lines):
 +        # Read only the absolute XYZ format emitted by the assembler.
 +        lift = tilt = height = None
 +        e = 0.
-+        relative_e = False
++        relative_e = relative = False
++        retracted = 0.
 +        xy = {}
 +        first_layer = False
 +        for raw in lines:
@@ -27,6 +28,9 @@
 +            if cmd in ("M82", "M83"):
 +                relative_e = cmd == "M83"
 +                continue
++            if not tilt and cmd in ("G90", "G91"):
++                relative = cmd == "G91"
++                continue
 +            if cmd in ("G90", "G21", "G4") or (not tilt and cmd in ("G16", "G28")):
 +                continue
 +            if cmd not in ("G0", "G1", "G00", "G01", "G92"):
@@ -44,7 +48,20 @@
 +                continue
 +            previous = e
 +            if "E" in move:
-+                e = e + move["E"] if relative_e else move["E"]
++                e = e + move["E"] if relative_e or relative else move["E"]
++            # A travel may repay a retract without depositing filament.
++            net = e - previous - retracted
++            retracted = max(0., -net)
++            if relative:
++                if "V" in move or "W" in move:
++                    raise ValueError("Unsupported positioning at first tilt")
++                # Require a fresh absolute lift after a relative Z move.
++                if "Z" in move:
++                    lift = None
++                for axis in "XY":
++                    if axis in xy:
++                        xy[axis] += move.get(axis, 0.)
++                continue
 +            if "V" in move or "W" in move:
 +                if tilt or not {"V", "W", "Z"} <= move.keys():
 +                    raise ValueError("Expected one complete tilt before the first bead")
@@ -56,7 +73,7 @@
 +                continue
 +            moved = any(k in move and move[k] != xy.get(k) for k in "XY")
 +            xy.update((k, move[k]) for k in "XY" if k in move)
-+            if not moved or e <= previous:
++            if not moved or net <= 1.e-6:
 +                continue
 +            if not {"X", "Y", "Z"} <= move.keys():
 +                raise ValueError("G16 needs full XYZ on the first bead")
