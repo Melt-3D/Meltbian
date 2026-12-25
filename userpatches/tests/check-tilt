@@ -97,3 +97,12 @@ if [[ -n ${MELT_G16_FIXTURES:-} ]]; then
     cp "$MELT_G16_FIXTURES/orca.gcode" "$part"
     expect_bead 95.654,109.072 -2.7590
 fi
+
+# Slicer's tilted brim regression emits both E modes. A scaled
+# unretract would probe X105 Y94.726 and shift expected Z by 2.7 mm.
+if [[ -n ${MELT_G16_BRIM_FIXTURES:-} ]]; then
+    for mode in M82 M83; do
+        cp "$MELT_G16_BRIM_FIXTURES/brim-$mode.gcode" "$part"
+        expect_bead 110.000,89.726 -2.7590
+    done
+fi
