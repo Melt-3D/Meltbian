@@ -12,9 +12,31 @@ trap 'rm -rf "$work"' EXIT
 cp test/configs/hostsimulator.config "$work/config"
 make KCONFIG_CONFIG="$work/config" OUT="$work/out/" olddefconfig
 make KCONFIG_CONFIG="$work/config" OUT="$work/out/" -j2
-# Batch input and file output only. Klippy can accept an unknown axis
-# silently, so verify the two reported offsets as well as the exit code.
-python klippy/klippy.py "$here/tilt.cfg" -i "$here/tilt.gcode" \
-    -o "$work/mcu" -d "$work/out/klipper.dict" 2>&1 | tee "$work/log"
+# Exercise the exact image patch in an isolated tree. Never modify a
+# checkout that a printer might be using.
+git archive --prefix=host/ HEAD | tar -xf - -C "$work"
+git -C "$work/host" apply "$here/../overlay/melta/klipper-g16.patch"
+mkdir "$work/files"
+cp "$here/tilt.cfg" "$work/config.cfg"
+printf '\n[virtual_sdcard]\npath: %s/files\n' "$work" >> "$work/config.cfg"
+simulate() {
+    python "$work/host/klippy/klippy.py" "$work/config.cfg" -i "$1" \
+        -o "$work/mcu" -d "$work/out/klipper.dict"
+}
+simulate "$here/tilt.gcode" 2>&1 | tee "$work/log"
 grep -Fq 'V offset: 1.0000, W offset: 2.0000 (independent)' "$work/log"
+grep -Fq 'V offset: 12.0000, W offset: 13.0000 (independent)' "$work/log"
 grep -Fq 'V offset: 0.0000, W offset: 0.0000' "$work/log"
+
+# M23 selects the virtual SD file without starting it. Endstops in file
+# mode trigger at the travel limit, so only check the expected bed height
+# and return to level. Never apply the simulator's artificial correction.
+cp "$here/first-tilt.gcode" "$work/files/part.gcode"
+printf 'SET_KINEMATIC_POSITION X=100 Y=100 Z=30\nM23 part.gcode\nG16\nGET_OFFSET\n' > "$work/probe"
+simulate "$work/probe" 2>&1 | tee "$work/probe.log"
+grep -Fq 'expected z=0.0000,' "$work/probe.log"
+grep -Fq 'V offset: 0.0000, W offset: 0.0000 (synced)' "$work/probe.log"
+sed '/^;MELT_HEIGHT:/d' "$here/first-tilt.gcode" > "$work/files/part.gcode"
+simulate "$work/probe" > "$work/no-height.log" 2>&1 || true
+grep -Fq 'G16 needs a positive first MELT_HEIGHT' "$work/no-height.log"
+! grep -Fq 'probe at ' "$work/no-height.log"

@@ -1,0 +1,34 @@
+--- a/klippy/extras/melt.py
++++ b/klippy/extras/melt.py
+@@ -456,16 +456,18 @@
+                     print point and store the Z correction for the tilt"
+     def cmd_G16(self, gcmd):
+-        print_stats = self.printer.lookup_object('print_stats')
+-        filename = print_stats.get_status(0)['filename']
++        sd = self.printer.lookup_object('virtual_sdcard', None)
++        filename = sd.file_path() if sd else None
+         toolhead = self.printer.lookup_object("toolhead")
+         gcode = self.printer.lookup_object('gcode')
+         exp_z_pos = 0.0
+-        if filename == "":
++        if not filename:
+             raise gcmd.error("No file printing currently")
+         if any(abs(o) > 0.000001 for o in self.get_offsets()):
+             raise gcmd.error("G16 must be started with the bed level")
+-        filelines = []
+-        with open("/home/biqu/printer_data/gcodes/" + filename, "r") as file:
+-            filelines = file.read().split("\n")
++        try:
++            with open(filename, "r") as file:
++                filelines = file.read().splitlines()
++        except (OSError, UnicodeError) as err:
++            raise gcmd.error("G16 cannot read the selected file: %s" % err)
+         # First bed tilt, the lift before it and the first print move after
+         first_xy = None
+@@ -490,4 +492,6 @@
+         if first_xy is None:
+             raise gcmd.error("No print move found after the first bed tilt")
++        if not math.isfinite(layer_height) or layer_height <= 0.:
++            raise gcmd.error("G16 needs a positive first MELT_HEIGHT")
+         if lift_z is None:
+             raise gcmd.error("No Z lift found before the first bed tilt")
