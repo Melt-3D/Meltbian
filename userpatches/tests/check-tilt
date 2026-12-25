@@ -1,0 +1,108 @@
+#!/bin/bash
+# Run with Klippy's Python environment active and a clean clone of
+# Melt-3D/Klipper at the image revision. The MCU is the host simulator.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+rev=$(sed -n 's/^KLIPPER_REV=//p' "$here/../customize-image.sh")
+cd "${1:?pass a scratch Klipper checkout}"
+test "$(git rev-parse HEAD)" = "$rev"
+test -z "$(git status --porcelain --untracked-files=no)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp test/configs/hostsimulator.config "$work/config"
+make KCONFIG_CONFIG="$work/config" OUT="$work/out/" olddefconfig
+make KCONFIG_CONFIG="$work/config" OUT="$work/out/" -j2
+# Exercise the exact image patch in an isolated tree. Never modify a
+# checkout that a printer might be using.
+git archive --prefix=host/ HEAD | tar -xf - -C "$work"
+git -C "$work/host" apply "$here/../overlay/melta/klipper-g16.patch"
+mkdir "$work/files"
+cp "$here/tilt.cfg" "$work/config.cfg"
+printf '\n[virtual_sdcard]\npath: %s/files\n' "$work" >> "$work/config.cfg"
+simulate() {
+    python "$work/host/klippy/klippy.py" "$work/config.cfg" -i "$1" \
+        -o "$work/mcu" -d "$work/out/klipper.dict"
+}
+simulate "$here/tilt.gcode" 2>&1 | tee "$work/log"
+grep -Fq 'V offset: 1.0000, W offset: 2.0000 (independent)' "$work/log"
+grep -Fq 'V offset: 12.0000, W offset: 13.0000 (independent)' "$work/log"
+grep -Fq 'V offset: 0.0000, W offset: 0.0000' "$work/log"
+
+# M23 selects the virtual SD file without starting it. Endstops in file
+# mode trigger at the travel limit, so only check the expected bed height
+# and return to level. Never apply the simulator's artificial correction.
+cp "$here/first-tilt.gcode" "$work/files/part.gcode"
+printf 'SET_KINEMATIC_POSITION X=100 Y=100 Z=30\nM23 part.gcode\nG16\nGET_OFFSET\n' > "$work/probe"
+expect_bead() {
+    simulate "$work/probe" 2>&1 | tee "$work/probe.log"
+    # The simulator rounds X and Y to a 0.0025 mm microstep.
+    awk -v target="$1" '
+        BEGIN { split(target, want, ",") }
+        /probe at / {
+            split($3, at, ",")
+            dx = at[1] - want[1]
+            dy = at[2] - want[2]
+            if (dx*dx + dy*dy < 0.003^2) found = 1
+        }
+        END { exit !found }
+    ' "$work/probe.log"
+    grep -Fq "expected z=$2," "$work/probe.log"
+    grep -Fq 'V offset: 0.0000, W offset: 0.0000 (synced)' "$work/probe.log"
+}
+expect_refusal() {
+    simulate "$work/probe" > "$work/refusal.log" 2>&1 || true
+    grep -Fq "$1" "$work/refusal.log"
+    if grep -Eq 'probe at |switched to independent' "$work/refusal.log"; then
+        cat "$work/refusal.log"
+        exit 1
+    fi
+}
+part="$work/files/part.gcode"
+expect_bead 110.000,90.000 0.0000
+
+# Check both marker positions. Skip retractions and stationary primes.
+sed '/^;MELT_HEIGHT:/d; /^G1 F1800/i ;MELT_HEIGHT:0.3' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 F1800/i M83\nG1 X101 Y101 Z2 E-1\nG1 E1\nG1 X101 Y101 Z2 E1\nM82\nG92 E0.1' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 F1800/i G92 E4\nG1 X101 Y101 Z2 E4\nM83' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+
+# An XY unretract repays filament, even across G92 E.
+sed '/^G1 F1800/i G1 E-1\nG1 X105 Y95 Z3 E0' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 F1800/i M83\nG1 E-1\nG92 E0\nG1 X105 Y95 Z3 E1' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 Z33/i G91\nG1 Z5\nG90' "$here/first-tilt.gcode" > "$part"
+expect_bead 110.000,90.000 0.0000
+sed '/^G1 Z29/i G91\nG1 Z5\nG90' "$here/first-tilt.gcode" > "$part"
+expect_refusal 'No Z lift'
+
+sed '/^;MELT_HEIGHT:/d' "$here/first-tilt.gcode" > "$part"
+expect_refusal 'G16 needs a positive first MELT_HEIGHT'
+for height in 0 NaN -1; do
+    sed "s/HEIGHT:0.3/HEIGHT:$height/" "$here/first-tilt.gcode" > "$part"
+    expect_refusal 'G16 needs a positive first MELT_HEIGHT'
+done
+sed '/^G1 F1800/d' "$here/first-tilt.gcode" > "$part"
+expect_refusal 'No first bead'
+sed '/^G1 F1800/i G91' "$here/first-tilt.gcode" > "$part"
+expect_refusal 'Unsupported positioning'
+
+# Simulator inputs only. The shifted test model does not establish bed contact.
+# Optional files from Slicer's real_cone tests at one degree.
+if [[ -n ${MELT_G16_FIXTURES:-} ]]; then
+    cp "$MELT_G16_FIXTURES/cura.gcode" "$part"
+    expect_bead 114.400,90.326 -2.7590
+    cp "$MELT_G16_FIXTURES/orca.gcode" "$part"
+    expect_bead 95.654,109.072 -2.7590
+fi
+
+# Slicer's tilted brim regression emits both E modes. A scaled
+# unretract would probe X105 Y94.726 and shift expected Z by 2.7 mm.
+if [[ -n ${MELT_G16_BRIM_FIXTURES:-} ]]; then
+    for mode in M82 M83; do
+        cp "$MELT_G16_BRIM_FIXTURES/brim-$mode.gcode" "$part"
+        expect_bead 110.000,89.726 -2.7590
+    done
+fi
